@@ -7,6 +7,9 @@
 - One model that fails does not lose the results of the others (`failed`).
 - Empty questions, an empty dataset and chunk sizes that cannot work are refused (422).
 
+### Fixed
+- The first questions about a new document came together and some of them failed. Now one of them loads the document and the others wait.
+
 ## 1.0.0 (2026-12-22)
 
 ### Changed
