@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+### Changed
+- An error is one sentence that says what to do. The log has the details.
+- One model that fails does not lose the results of the others (`failed`).
+- Empty questions, an empty dataset and chunk sizes that cannot work are refused (422).
+
 ## 1.0.0 (2026-12-22)
 
 ### Changed

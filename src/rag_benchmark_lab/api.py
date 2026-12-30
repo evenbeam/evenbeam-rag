@@ -1,7 +1,8 @@
 import os
 from itertools import combinations
-from typing import Any
+from typing import Annotated, Any
 
+from evenbeam_sdk.observability.failures import FailureText
 from evenbeam_sdk.observability.instrumentation import instrument_app
 from evenbeam_sdk.stats.proportions import WilsonScore
 from evenbeam_sdk.stats.significance import McNemarTest
@@ -17,11 +18,13 @@ from rag_benchmark_lab.tradeoff import TradeOff
 
 # Knowledge-base uploads larger than this are refused (413).
 MAX_UPLOAD_BYTES = 10_000_000
+ChunkSize = Annotated[int, Field(ge=50, le=4000)]
+ChunkOverlap = Annotated[int, Field(ge=0, le=1000)]
 
 app = FastAPI(
     title="RAG Benchmark Lab API",
     description="Standalone API for evaluating RAG pipeline configurations.",
-    version="1.0.0",
+    version="1.1.0",
 )
 instrument_app(app)
 
@@ -38,11 +41,11 @@ app.add_middleware(
 
 class BenchmarkRequest(BaseModel):
     experiment_name: str = "rag_standalone_benchmark"
-    raw_text: str
-    test_queries: list[str]
-    chunk_sizes: list[int]
-    chunk_overlaps: list[int]
-    models: list[str]
+    raw_text: str = Field(min_length=1)
+    test_queries: list[str] = Field(min_length=1)
+    chunk_sizes: list[ChunkSize] = Field(min_length=1)
+    chunk_overlaps: list[ChunkOverlap] = Field(min_length=1)
+    models: list[str] = Field(min_length=1)
     # Scores faithfulness and relevance; empty: the default model.
     judge_model: str | None = None
 
@@ -52,8 +55,8 @@ class RetrieveRequest(BaseModel):
 
     raw_text: str = Field(min_length=1)
     queries: list[str] = Field(min_length=1, max_length=2000)
-    chunk_size: int = Field(default=300, ge=50, le=4000)
-    chunk_overlap: int = Field(default=30, ge=0, le=1000)
+    chunk_size: ChunkSize = 300
+    chunk_overlap: ChunkOverlap = 30
     top_k: int = Field(default=2, ge=1, le=20)
 
 
@@ -64,11 +67,11 @@ class BatchDatasetItem(BaseModel):
 
 class BatchEvalRequest(BaseModel):
     experiment_name: str = "golden_dataset_eval"
-    raw_text: str
-    dataset: list[BatchDatasetItem]
+    raw_text: str = Field(min_length=1)
+    dataset: list[BatchDatasetItem] = Field(min_length=1)
     models: list[str] = Field(min_length=1)
-    chunk_size: int = 300
-    chunk_overlap: int = 30
+    chunk_size: ChunkSize = 300
+    chunk_overlap: ChunkOverlap = 30
     scorer: ScorerConfig = Field(default_factory=ScorerConfig)
 
 
@@ -108,6 +111,10 @@ def run_benchmark(request: BenchmarkRequest) -> dict[str, Any]:
     Executes the grid search over chunking strategies and models,
     evaluating Faithfulness and Relevance via the LLM-as-a-judge.
     """
+    if min(request.chunk_sizes) <= max(request.chunk_overlaps):
+        raise HTTPException(
+            status_code=422, detail="each overlap must be less than each chunk size"
+        )
     try:
         runner = RAGBenchmarkRunner(
             experiment_name=request.experiment_name,
@@ -122,19 +129,25 @@ def run_benchmark(request: BenchmarkRequest) -> dict[str, Any]:
             models=request.models,
         )
 
+        if not results:
+            raise HTTPException(
+                status_code=502, detail=next(iter(runner.failed.values()))
+            )
         return {
             "status": "success",
             "experiment_name": request.experiment_name,
             # Each row has "quality" and "pareto" for the trade-off chart.
             "best_run": TradeOff.mark(results),
             "results": results,
+            # Model -> why it has no result; the others are complete.
+            "failed": runner.failed,
         }
+    except HTTPException:
+        raise
     # Any failure in the grid search (LLM error, chroma error, etc.) should
     # be a clean 500, not an unhandled exception crashing the request.
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(
-            status_code=500, detail=f"Benchmark execution failed: {e!s}"
-        )
+        raise HTTPException(status_code=500, detail=FailureText.say(e))
 
 
 @app.post("/retrieve", summary="Retrieve the chunks of a text for each query")
@@ -157,7 +170,7 @@ def retrieve(request: RetrieveRequest) -> dict[str, Any]:
         ]
     # A Chroma failure is a clean 500 with the reason, not a crash.
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Retrieval failed: {e!s}")
+        raise HTTPException(status_code=500, detail=FailureText.say(e))
     return {"collection": pipeline.collection_name, "results": results}
 
 
@@ -219,6 +232,10 @@ def run_batch_evaluation(request: BatchEvalRequest) -> dict[str, Any]:
     configured scorer, then reports a McNemar comparison between every pair
     of models on their pass/fail results.
     """
+    if request.chunk_overlap >= request.chunk_size:
+        raise HTTPException(
+            status_code=422, detail="chunk_overlap must be less than chunk_size"
+        )
     try:
         # 1. The collection of this knowledge base and chunk settings
         pipeline = RAGPipeline.for_corpus(
@@ -235,10 +252,16 @@ def run_batch_evaluation(request: BatchEvalRequest) -> dict[str, Any]:
         # 3. Run the full dataset against each model
         results_by_model: dict[str, Any] = {}
         passed_by_model: dict[str, list[bool]] = {}
+        failed: dict[str, str] = {}
         for model in request.models:
-            model_result = _run_single_model_batch(
-                pipeline, model, request.dataset, request.scorer
-            )
+            try:
+                model_result = _run_single_model_batch(
+                    pipeline, model, request.dataset, request.scorer
+                )
+            # One model that fails must not cost the results of the others.
+            except Exception as e:  # noqa: BLE001
+                failed[model] = FailureText.say(e)
+                continue
             results_by_model[model] = model_result
             passed_by_model[model] = [
                 item["passed"] for item in model_result["detailed_results"]
@@ -249,7 +272,7 @@ def run_batch_evaluation(request: BatchEvalRequest) -> dict[str, Any]:
         # independent-samples test would be wrong here since every model
         # answers the exact same dataset.
         comparisons = []
-        for model_a, model_b in combinations(request.models, 2):
+        for model_a, model_b in combinations(results_by_model, 2):
             result = McNemarTest().run(
                 passed_by_model[model_a], passed_by_model[model_b]
             )
@@ -263,13 +286,18 @@ def run_batch_evaluation(request: BatchEvalRequest) -> dict[str, Any]:
                 }
             )
 
+        if not results_by_model:
+            raise HTTPException(status_code=502, detail=next(iter(failed.values())))
         return {
             "status": "success",
             "results_by_model": results_by_model,
             "comparisons": comparisons,
+            "failed": failed,
         }
 
+    except HTTPException:
+        raise
     # Any failure in the batch run (LLM error, chroma error, etc.) should be
     # a clean 500, not an unhandled exception crashing the request.
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Batch evaluation failed: {e!s}")
+        raise HTTPException(status_code=500, detail=FailureText.say(e))

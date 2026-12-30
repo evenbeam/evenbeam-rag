@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from rag_benchmark_lab.api import app
@@ -38,7 +39,7 @@ def test_extract_document_unsupported_type_returns_422():
 
 @patch("rag_benchmark_lab.api.RAGBenchmarkRunner")
 def test_benchmark_success(mock_runner_cls):
-    mock_runner = MagicMock()
+    mock_runner = MagicMock(failed={"big:70b": "the model does not exist"})
     mock_runner.run_grid_benchmark.return_value = [
         {
             "run_name": "chunk_200_overlap_20_phi3",
@@ -68,6 +69,8 @@ def test_benchmark_success(mock_runner_cls):
     assert data["status"] == "success"
     assert data["results"][0]["avg_faithfulness"] == 1.0
     assert data["results"][0]["pareto"] is True
+    # The model that did not finish does not hide the others.
+    assert data["failed"] == {"big:70b": "the model does not exist"}
     assert data["best_run"] == "chunk_200_overlap_20_phi3"
     mock_runner_cls.assert_called_once_with(
         experiment_name="test_exp", judge_model="judge:1b"
@@ -103,7 +106,9 @@ def test_benchmark_pipeline_failure_returns_500(mock_runner_cls):
     )
 
     assert response.status_code == 500
-    assert "ollama connection refused" in response.json()["detail"]
+    # The log has the exception, the person gets one sentence.
+    detail = response.json()["detail"]
+    assert detail == "the model could not finish the work. Try again"
 
 
 @patch("rag_benchmark_lab.api.RAGPipeline")
@@ -243,3 +248,52 @@ def test_batch_evaluate_rejects_label_set_without_labels():
     )
 
     assert response.status_code == 422
+
+
+GRID = {
+    "raw_text": "ctx",
+    "test_queries": ["q"],
+    "chunk_sizes": [200],
+    "chunk_overlaps": [20],
+    "models": ["a"],
+}
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"test_queries": []},
+        {"raw_text": ""},
+        {"chunk_sizes": [0]},
+        {"chunk_overlaps": [200]},
+        {"models": []},
+    ],
+)
+def test_a_grid_that_cannot_run_is_refused_before_the_first_call(wrong):
+    assert client.post("/benchmark", json={**GRID, **wrong}).status_code == 422
+
+
+@patch("rag_benchmark_lab.api.RAGBenchmarkRunner")
+def test_no_model_finished_says_why(mock_runner_cls):
+    runner = MagicMock(failed={"a": "the model does not exist. Choose another model"})
+    runner.run_grid_benchmark.return_value = []
+    mock_runner_cls.return_value = runner
+    response = client.post("/benchmark", json=GRID)
+    assert response.status_code == 502
+    assert "does not exist" in response.json()["detail"]
+
+
+@patch("rag_benchmark_lab.api.RAGPipeline")
+def test_one_failed_model_keeps_the_results_of_the_others(mock_pipeline_cls):
+    pipeline = MagicMock()
+    pipeline.answer_query.side_effect = [ConnectionError("gone"), {"answer": "yes"}]
+    mock_pipeline_cls.for_corpus.return_value = pipeline
+    body = {
+        "raw_text": "kb",
+        "dataset": [{"query": "q1", "expected_output": "yes"}],
+        "models": ["down", "good"],
+    }
+    data = client.post("/batch-evaluate", json=body).json()
+    assert list(data["results_by_model"]) == ["good"]
+    assert "does not answer" in data["failed"]["down"]
+    assert data["comparisons"] == []

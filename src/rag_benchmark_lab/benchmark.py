@@ -6,6 +6,7 @@ from evenbeam_sdk.client.ollama_client import OllamaClient
 from evenbeam_sdk.eval.evaluator import LLMEvaluator
 from evenbeam_sdk.eval.models import JudgeUsage
 from evenbeam_sdk.logging.mlflow_logger import MLflowLogger
+from evenbeam_sdk.observability.failures import FailureText
 from evenbeam_sdk.utils.timer import timing_context
 
 from rag_benchmark_lab.pipeline import RAGPipeline
@@ -37,6 +38,8 @@ class RAGBenchmarkRunner:
         experiment_name: str = "RAG_Optimization_Lab",
         judge_model: str | None = None,
     ):
+        # Model -> why it has no result.
+        self.failed: dict[str, str] = {}
         self.logger = MLflowLogger(experiment_name=experiment_name)
         self.ollama_client = OllamaClient()
         # judge_model None: the default model of the settings.
@@ -85,6 +88,7 @@ class RAGBenchmarkRunner:
         models: list[str],
     ) -> list[dict[str, Any]]:
         results_summary = []
+        self.failed.clear()
 
         for model_name in models:
             try:
@@ -201,9 +205,7 @@ class RAGBenchmarkRunner:
 
             # OOM yediğinde veya model çöktüğünde kodu durdurma, kaydet ve diğer modele geç
             except Exception as e:  # noqa: BLE001
-                print(
-                    f"❌ [Hardware Limit Reached] Pipeline failed for {model_name}: {e}"
-                )
+                self.failed[model_name] = FailureText.say(e)
 
             finally:
                 # KRİTİK NOKTA: İşlem başarılı olsa da, çökse de bu modelin VRAM'ini ZORLA BOŞALT
