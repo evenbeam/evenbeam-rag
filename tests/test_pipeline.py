@@ -1,5 +1,7 @@
 """Collections of the knowledge base: named by content, reused."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -55,6 +57,31 @@ class TestReuse:
 
         assert pipeline.ingest_documents("some text " * 50, 100, 10) > 0
         chroma.add_documents.assert_called_once()
+
+    def test_questions_that_come_together_load_the_text_once(self, chroma):
+        rows = []
+        collection = chroma.get_or_create_collection.return_value
+        collection.count.side_effect = lambda: len(rows)
+
+        def add(collection_name, documents):
+            time.sleep(0.05)
+            rows.extend(documents)
+
+        chroma.add_documents.side_effect = add
+        text = "some text " * 50
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            counts = list(
+                pool.map(
+                    lambda _: RAGPipeline.for_corpus(text, 100, 10).ingest_documents(
+                        text, 100, 10
+                    ),
+                    range(8),
+                )
+            )
+
+        chroma.add_documents.assert_called_once()
+        assert set(counts) == {len(rows)}
 
     def test_plain_pipeline_starts_clean(self, chroma):
         RAGPipeline("scratch")

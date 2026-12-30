@@ -5,6 +5,8 @@ from evenbeam_sdk.client.ollama_client import OllamaClient
 from evenbeam_sdk.vectorstore.chroma_client import ChromaClient
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from rag_benchmark_lab.corpus_locks import CorpusLocks
+
 
 class RAGPipeline:
     """
@@ -15,6 +17,8 @@ class RAGPipeline:
     chunk settings. The same text with the same settings then uses the
     chunks of an earlier run and does not embed them again.
     """
+
+    _loading = CorpusLocks()
 
     def __init__(self, collection_name: str = "rag_benchmark", reuse: bool = False):
         self.chroma = ChromaClient()
@@ -47,11 +51,15 @@ class RAGPipeline:
         """Splits text based on parameters and loads them into ChromaDB.
 
         A reused collection that has chunks already is not loaded again.
+        Questions that come together wait until one of them has loaded it.
         """
-        if self.reuse:
+        if not self.reuse:
+            return self._load(raw_text, chunk_size, chunk_overlap)
+        with self._loading.of(self.collection_name):
             count = self.collection.count()
-            if count > 0:
-                return count
+            return count or self._load(raw_text, chunk_size, chunk_overlap)
+
+    def _load(self, raw_text: str, chunk_size: int, chunk_overlap: int) -> int:
         splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
