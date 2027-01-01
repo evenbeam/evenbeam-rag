@@ -10,6 +10,11 @@
 ### Fixed
 - The first questions about a new document came together and some of them failed. Now one of them loads the document and the others wait.
 
+### Security
+- Current packages: `langchain-text-splitters` 1.x and the MLflow 3 client.
+- A PDF is read in a process of its own with limits for the time, the memory, the pages and the text.
+
+
 ## 1.0.0 (2026-12-22)
 
 ### Changed
