@@ -5,6 +5,7 @@ from evenbeam_sdk.client.ollama_client import OllamaClient
 from evenbeam_sdk.vectorstore.chroma_client import ChromaClient
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from rag_benchmark_lab.chunk_cache import ChunkCache
 from rag_benchmark_lab.corpus_locks import CorpusLocks
 
 
@@ -34,6 +35,8 @@ class RAGPipeline:
             except Exception:  # noqa: BLE001, S110
                 pass
         self.collection = self.chroma.get_or_create_collection(collection_name)
+        if reuse:
+            ChunkCache.touch(self.collection)
 
     @classmethod
     def for_corpus(

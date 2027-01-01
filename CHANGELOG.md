@@ -2,6 +2,9 @@
 
 ## 1.1.0
 
+### Added
+- `POST /forget` deletes the chunks of some texts, and of every text that nobody used for some days.
+
 ### Changed
 - An error is one sentence that says what to do. The log has the details.
 - One model that fails does not lose the results of the others (`failed`).

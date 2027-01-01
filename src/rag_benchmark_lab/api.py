@@ -7,12 +7,14 @@ from evenbeam_sdk.observability.failures import FailureText
 from evenbeam_sdk.observability.instrumentation import instrument_app
 from evenbeam_sdk.stats.proportions import WilsonScore
 from evenbeam_sdk.stats.significance import McNemarTest
+from evenbeam_sdk.vectorstore.chroma_client import ChromaClient
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, model_validator
 
 from rag_benchmark_lab.benchmark import RAGBenchmarkRunner
+from rag_benchmark_lab.chunk_cache import ChunkCache
 from rag_benchmark_lab.document_extraction import extract_text
 from rag_benchmark_lab.pipeline import RAGPipeline
 from rag_benchmark_lab.scoring import ScorerConfig, score
@@ -70,6 +72,15 @@ class RetrieveRequest(BaseModel):
     chunk_size: ChunkSize = 300
     chunk_overlap: ChunkOverlap = 30
     top_k: int = Field(default=2, ge=1, le=20)
+
+
+class ForgetRequest(BaseModel):
+    """Chunks to delete: of these texts, and of every text without a use."""
+
+    texts: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(
+        default_factory=list, max_length=1000, description="sha256 of each text"
+    )
+    unused_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class BatchDatasetItem(BaseModel):
@@ -189,6 +200,16 @@ def retrieve(request: RetrieveRequest) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=FailureText.say(e))
     return {"collection": pipeline.collection_name, "results": results}
+
+
+@app.post("/forget", summary="Delete the chunks of texts")
+def forget(request: ForgetRequest) -> dict[str, int]:
+    """The next question about a text makes its chunks again."""
+    try:
+        cache = ChunkCache(ChromaClient().client)
+        return {"deleted": cache.forget(request.texts, request.unused_days)}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=FailureText.say(e))
 
 
 def _run_single_model_batch(
