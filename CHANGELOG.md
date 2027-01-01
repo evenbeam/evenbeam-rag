@@ -4,6 +4,7 @@
 
 ### Added
 - `POST /forget` deletes the chunks of some texts, and of every text that nobody used for some days.
+- `/retrieve` gives the score of each piece (`scores`).
 
 ### Changed
 - An error is one sentence that says what to do. The log has the details.

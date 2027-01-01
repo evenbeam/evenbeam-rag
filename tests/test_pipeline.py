@@ -100,6 +100,19 @@ class TestRetrieve:
             collection_name=pipeline.collection_name, query_texts=["what?"], n_results=2
         )
 
+    def test_scores_go_from_far_to_the_same(self, chroma):
+        chroma.query_documents.return_value = {
+            "documents": [["a", "b", "c"]],
+            "distances": [[0.0, 0.5, 3.0]],
+        }
+
+        pipeline = RAGPipeline.for_corpus("kb", 300, 30)
+
+        assert pipeline.retrieve_scored("what?", 3) == (
+            ["a", "b", "c"],
+            [1.0, 0.75, 0.0],
+        )
+
 
 class TestRetrieveApi:
     def test_each_query_gets_its_chunks(self, chroma):

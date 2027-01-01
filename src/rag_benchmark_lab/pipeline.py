@@ -79,12 +79,24 @@ class RAGPipeline:
 
     def retrieve(self, query: str, n_results: int = 2) -> list[str]:
         """The chunks of the collection nearest to ``query``, best first."""
+        return self.retrieve_scored(query, n_results)[0]
+
+    def retrieve_scored(
+        self, query: str, n_results: int = 2
+    ) -> tuple[list[str], list[float]]:
+        """The chunks and how near each one is: 1 is the same text, 0 is far.
+
+        The embeddings have length 1, so a squared distance d is a cosine
+        of 1 - d / 2.
+        """
         found = self.chroma.query_documents(
             collection_name=self.collection_name,
             query_texts=[query],
             n_results=n_results,
         )
-        return list(found.get("documents", [[]])[0])
+        distances = (found.get("distances") or [[]])[0]
+        scores = [round(max(0.0, min(1.0, 1 - d / 2)), 3) for d in distances]
+        return list(found.get("documents", [[]])[0]), scores
 
     def answer_query(
         self, query: str, model_name: str, n_results: int = 2

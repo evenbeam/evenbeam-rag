@@ -192,10 +192,10 @@ def retrieve(request: RetrieveRequest) -> dict[str, Any]:
         pipeline.ingest_documents(
             request.raw_text, request.chunk_size, request.chunk_overlap
         )
-        results = [
-            {"query": query, "chunks": pipeline.retrieve(query, request.top_k)}
-            for query in request.queries
-        ]
+        results = []
+        for query in request.queries:
+            chunks, scores = pipeline.retrieve_scored(query, request.top_k)
+            results.append({"query": query, "chunks": chunks, "scores": scores})
     # A Chroma failure is a clean 500 with the reason, not a crash.
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=FailureText.say(e))
