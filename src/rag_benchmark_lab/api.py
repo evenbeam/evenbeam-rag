@@ -1,7 +1,8 @@
 import os
 from itertools import combinations
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
+from evenbeam_sdk.limits import DocumentText, Models, Name, Text, WorkLimit
 from evenbeam_sdk.observability.failures import FailureText
 from evenbeam_sdk.observability.instrumentation import instrument_app
 from evenbeam_sdk.stats.proportions import WilsonScore
@@ -9,7 +10,7 @@ from evenbeam_sdk.stats.significance import McNemarTest
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from rag_benchmark_lab.benchmark import RAGBenchmarkRunner
 from rag_benchmark_lab.document_extraction import extract_text
@@ -41,39 +42,54 @@ app.add_middleware(
 
 
 class BenchmarkRequest(BaseModel):
-    experiment_name: str = "rag_standalone_benchmark"
-    raw_text: str = Field(min_length=1)
-    test_queries: list[str] = Field(min_length=1)
-    chunk_sizes: list[ChunkSize] = Field(min_length=1)
-    chunk_overlaps: list[ChunkOverlap] = Field(min_length=1)
-    models: list[str] = Field(min_length=1)
+    experiment_name: Name = "rag_standalone_benchmark"
+    raw_text: DocumentText = Field(min_length=1)
+    test_queries: list[Text] = Field(min_length=1, max_length=2000)
+    chunk_sizes: list[ChunkSize] = Field(min_length=1, max_length=20)
+    chunk_overlaps: list[ChunkOverlap] = Field(min_length=1, max_length=20)
+    models: Models
     # Scores faithfulness and relevance; empty: the default model.
-    judge_model: str | None = None
+    judge_model: Name | None = None
+
+    @model_validator(mode="after")
+    def _not_too_much_work(self) -> Self:
+        WorkLimit.check(
+            len(self.test_queries),
+            len(self.chunk_sizes),
+            len(self.chunk_overlaps),
+            len(self.models),
+        )
+        return self
 
 
 class RetrieveRequest(BaseModel):
     """Chunks of a text for each query: the retrieval step alone."""
 
-    raw_text: str = Field(min_length=1)
-    queries: list[str] = Field(min_length=1, max_length=2000)
+    raw_text: DocumentText = Field(min_length=1)
+    queries: list[Text] = Field(min_length=1, max_length=2000)
     chunk_size: ChunkSize = 300
     chunk_overlap: ChunkOverlap = 30
     top_k: int = Field(default=2, ge=1, le=20)
 
 
 class BatchDatasetItem(BaseModel):
-    query: str
-    expected_output: str
+    query: Text
+    expected_output: Text
 
 
 class BatchEvalRequest(BaseModel):
-    experiment_name: str = "golden_dataset_eval"
-    raw_text: str = Field(min_length=1)
-    dataset: list[BatchDatasetItem] = Field(min_length=1)
-    models: list[str] = Field(min_length=1)
+    experiment_name: Name = "golden_dataset_eval"
+    raw_text: DocumentText = Field(min_length=1)
+    dataset: list[BatchDatasetItem] = Field(min_length=1, max_length=20_000)
+    models: Models
     chunk_size: ChunkSize = 300
     chunk_overlap: ChunkOverlap = 30
     scorer: ScorerConfig = Field(default_factory=ScorerConfig)
+
+    @model_validator(mode="after")
+    def _not_too_much_work(self) -> Self:
+        WorkLimit.check(len(self.dataset), len(self.models))
+        return self
 
 
 @app.get("/health", summary="Health Check")

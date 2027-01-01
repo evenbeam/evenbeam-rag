@@ -11,6 +11,8 @@
 - The first questions about a new document came together and some of them failed. Now one of them loads the document and the others wait.
 
 ### Security
+- A text or a list over the limit gets a 422, and so does a request for more than 50,000 answers.
+- A `regex` check stops after one second for each answer.
 - Current packages: `langchain-text-splitters` 1.x and the MLflow 3 client.
 - A PDF is read in a process of its own with limits for the time, the memory, the pages and the text.
 

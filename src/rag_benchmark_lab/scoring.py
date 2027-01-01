@@ -10,7 +10,12 @@ import json
 import re
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+import regex
+from evenbeam_sdk.limits import Name
+from pydantic import BaseModel, Field, model_validator
+
+# Some patterns never end on some answers: after this time it is no match.
+PATTERN_S = 1.0
 
 ScorerName = Literal["contains", "exact", "label_set", "regex", "json_field"]
 
@@ -30,9 +35,9 @@ class ScorerConfig(BaseModel):
     """
 
     name: ScorerName = "contains"
-    labels: list[str] = []
-    pattern: str = ""
-    field: str = ""
+    labels: list[Name] = Field(default=[], max_length=1000)
+    pattern: str = Field(default="", max_length=1000)
+    field: Name = ""
 
     @model_validator(mode="after")
     def _check_options(self) -> "ScorerConfig":
@@ -42,8 +47,8 @@ class ScorerConfig(BaseModel):
             raise ValueError("scorer 'json_field' needs 'field'")
         if self.name == "regex" and self.pattern:
             try:
-                re.compile(self.pattern)
-            except re.error as e:
+                regex.compile(self.pattern)
+            except regex.error as e:
                 raise ValueError(f"invalid regex pattern: {e}") from e
         return self
 
@@ -88,8 +93,8 @@ def score(answer: str, expected: str, config: ScorerConfig) -> bool:
     if config.name == "regex":
         pattern = config.pattern or expected
         try:
-            return re.search(pattern, answer) is not None
-        except re.error:
+            return regex.search(pattern, answer, timeout=PATTERN_S) is not None
+        except (regex.error, TimeoutError):
             return False
 
     # json_field
