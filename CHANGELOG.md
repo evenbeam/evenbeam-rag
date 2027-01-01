@@ -14,6 +14,7 @@
 - The first questions about a new document came together and some of them failed. Now one of them loads the document and the others wait.
 
 ### Security
+- The model gets every text from outside between marks that the text cannot close, with the rule not to follow it.
 - A text or a list over the limit gets a 422, and so does a request for more than 50,000 answers.
 - A `regex` check stops after one second for each answer.
 - Current packages: `langchain-text-splitters` 1.x and the MLflow 3 client.

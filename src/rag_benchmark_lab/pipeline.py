@@ -2,6 +2,7 @@ import hashlib
 from typing import Any
 
 from evenbeam_sdk.client.ollama_client import OllamaClient
+from evenbeam_sdk.untrusted import UntrustedText
 from evenbeam_sdk.vectorstore.chroma_client import ChromaClient
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -93,7 +94,10 @@ class RAGPipeline:
         context = " ".join(self.retrieve(query, n_results))
 
         # 2. Construct the prompt
-        system_prompt = f"Context: {context}\n\nQuery: {query}\n\nAnswer the query strictly using the context:"
+        system_prompt = (
+            f"{UntrustedText.RULE}\n\n{UntrustedText.block('context', context)}\n\n"
+            f"Query: {query}\n\nAnswer the query strictly using the context:"
+        )
 
         # 3. Generate response from local LLM
         response = self.ollama.generate(prompt=system_prompt, model=model_name)
