@@ -7,6 +7,7 @@ from evenbeam_sdk.observability.instrumentation import instrument_app
 from evenbeam_sdk.stats.proportions import WilsonScore
 from evenbeam_sdk.stats.significance import McNemarTest
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -95,7 +96,7 @@ async def extract_document(
             detail=f"The file is larger than {MAX_UPLOAD_BYTES // 1_000_000} MB.",
         )
     try:
-        text = extract_text(filename=file.filename or "", content=content)
+        text = await run_in_threadpool(extract_text, file.filename or "", content)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {
