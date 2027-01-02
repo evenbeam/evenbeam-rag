@@ -2,8 +2,12 @@ import hashlib
 from typing import Any
 
 from evenbeam_sdk.client.ollama_client import OllamaClient
+from evenbeam_sdk.untrusted import UntrustedText
 from evenbeam_sdk.vectorstore.chroma_client import ChromaClient
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+from rag_benchmark_lab.chunk_cache import ChunkCache
+from rag_benchmark_lab.corpus_locks import CorpusLocks
 
 
 class RAGPipeline:
@@ -15,6 +19,8 @@ class RAGPipeline:
     chunk settings. The same text with the same settings then uses the
     chunks of an earlier run and does not embed them again.
     """
+
+    _loading = CorpusLocks()
 
     def __init__(self, collection_name: str = "rag_benchmark", reuse: bool = False):
         self.chroma = ChromaClient()
@@ -30,6 +36,8 @@ class RAGPipeline:
             except Exception:  # noqa: BLE001, S110
                 pass
         self.collection = self.chroma.get_or_create_collection(collection_name)
+        if reuse:
+            ChunkCache.touch(self.collection)
 
     @classmethod
     def for_corpus(
@@ -47,11 +55,15 @@ class RAGPipeline:
         """Splits text based on parameters and loads them into ChromaDB.
 
         A reused collection that has chunks already is not loaded again.
+        Questions that come together wait until one of them has loaded it.
         """
-        if self.reuse:
+        if not self.reuse:
+            return self._load(raw_text, chunk_size, chunk_overlap)
+        with self._loading.of(self.collection_name):
             count = self.collection.count()
-            if count > 0:
-                return count
+            return count or self._load(raw_text, chunk_size, chunk_overlap)
+
+    def _load(self, raw_text: str, chunk_size: int, chunk_overlap: int) -> int:
         splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
@@ -67,12 +79,24 @@ class RAGPipeline:
 
     def retrieve(self, query: str, n_results: int = 2) -> list[str]:
         """The chunks of the collection nearest to ``query``, best first."""
+        return self.retrieve_scored(query, n_results)[0]
+
+    def retrieve_scored(
+        self, query: str, n_results: int = 2
+    ) -> tuple[list[str], list[float]]:
+        """The chunks and how near each one is: 1 is the same text, 0 is far.
+
+        The embeddings have length 1, so a squared distance d is a cosine
+        of 1 - d / 2.
+        """
         found = self.chroma.query_documents(
             collection_name=self.collection_name,
             query_texts=[query],
             n_results=n_results,
         )
-        return list(found.get("documents", [[]])[0])
+        distances = (found.get("distances") or [[]])[0]
+        scores = [round(max(0.0, min(1.0, 1 - d / 2)), 3) for d in distances]
+        return list(found.get("documents", [[]])[0]), scores
 
     def answer_query(
         self, query: str, model_name: str, n_results: int = 2
@@ -82,7 +106,10 @@ class RAGPipeline:
         context = " ".join(self.retrieve(query, n_results))
 
         # 2. Construct the prompt
-        system_prompt = f"Context: {context}\n\nQuery: {query}\n\nAnswer the query strictly using the context:"
+        system_prompt = (
+            f"{UntrustedText.RULE}\n\n{UntrustedText.block('context', context)}\n\n"
+            f"Query: {query}\n\nAnswer the query strictly using the context:"
+        )
 
         # 3. Generate response from local LLM
         response = self.ollama.generate(prompt=system_prompt, model=model_name)

@@ -1,5 +1,7 @@
 """Collections of the knowledge base: named by content, reused."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -56,6 +58,31 @@ class TestReuse:
         assert pipeline.ingest_documents("some text " * 50, 100, 10) > 0
         chroma.add_documents.assert_called_once()
 
+    def test_questions_that_come_together_load_the_text_once(self, chroma):
+        rows = []
+        collection = chroma.get_or_create_collection.return_value
+        collection.count.side_effect = lambda: len(rows)
+
+        def add(collection_name, documents):
+            time.sleep(0.05)
+            rows.extend(documents)
+
+        chroma.add_documents.side_effect = add
+        text = "some text " * 50
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            counts = list(
+                pool.map(
+                    lambda _: RAGPipeline.for_corpus(text, 100, 10).ingest_documents(
+                        text, 100, 10
+                    ),
+                    range(8),
+                )
+            )
+
+        chroma.add_documents.assert_called_once()
+        assert set(counts) == {len(rows)}
+
     def test_plain_pipeline_starts_clean(self, chroma):
         RAGPipeline("scratch")
 
@@ -71,6 +98,19 @@ class TestRetrieve:
         assert pipeline.retrieve("what?", 2) == ["a", "b"]
         chroma.query_documents.assert_called_once_with(
             collection_name=pipeline.collection_name, query_texts=["what?"], n_results=2
+        )
+
+    def test_scores_go_from_far_to_the_same(self, chroma):
+        chroma.query_documents.return_value = {
+            "documents": [["a", "b", "c"]],
+            "distances": [[0.0, 0.5, 3.0]],
+        }
+
+        pipeline = RAGPipeline.for_corpus("kb", 300, 30)
+
+        assert pipeline.retrieve_scored("what?", 3) == (
+            ["a", "b", "c"],
+            [1.0, 0.75, 0.0],
         )
 
 

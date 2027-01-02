@@ -9,6 +9,8 @@ concerns.
 
 from pathlib import Path
 
+from rag_benchmark_lab.pdf_text import PdfText
+
 SUPPORTED_EXTENSIONS = {".txt", ".md", ".pdf"}
 
 
@@ -26,7 +28,7 @@ def extract_text(filename: str, content: bytes) -> str:
     if suffix in (".txt", ".md"):
         text = _decode_text(content, filename)
     else:  # .pdf
-        text = _extract_pdf(content, filename)
+        text = PdfText().read(filename, content)
 
     text = text.strip()
     if not text:
@@ -42,24 +44,3 @@ def _decode_text(content: bytes, filename: str) -> str:
             return content.decode("latin-1")
         except UnicodeDecodeError as e:
             raise ValueError(f"Could not decode '{filename}' as text: {e}")
-
-
-def _extract_pdf(content: bytes, filename: str) -> str:
-    try:
-        from pypdf import PdfReader
-    except ImportError as e:
-        raise ValueError(
-            "PDF support requires the 'pypdf' package, which is not installed."
-        ) from e
-
-    import io
-
-    try:
-        reader = PdfReader(io.BytesIO(content))
-    # Any corrupt/malformed PDF should surface as the same clean ValueError
-    # the caller already handles, not an unhandled pypdf exception.
-    except Exception as e:  # noqa: BLE001
-        raise ValueError(f"'{filename}' could not be read as a PDF: {e}")
-
-    pages = [page.extract_text() or "" for page in reader.pages]
-    return "\n\n".join(pages)

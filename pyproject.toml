@@ -1,11 +1,11 @@
 [project]
 name = "evenbeam-rag"
-version = "1.0.0"
+version = "1.1.0"
 description = "Evenbeam laboratory for RAG evaluation and benchmarking."
 license = "Apache-2.0"
 requires-python = ">=3.11"
 authors = [
-  { name = "Muhammet Ali Varlik", email = "iletisim.muhammetalivarlik@gmail.com" }
+  { name = "Muhammet Ali Varlık", email = "iletisim.muhammetalivarlik@gmail.com" }
 ]
 
 dependencies = [
@@ -14,13 +14,13 @@ dependencies = [
   "numpy",
   "requests",
   "chromadb==0.5.3",
-  "mlflow>=2.15.0",
-  "langchain-core>=0.2.10",
-  "langchain-text-splitters>=0.2.0",
+  "mlflow-skinny>=3.19,<4",
+  "langchain-text-splitters>=1.1.2,<2",
   "posthog<3.0.0",
   "evenbeam-sdk",
   "pypdf>=4.0.0",
-  "python-multipart>=0.0.9"
+  "python-multipart>=0.0.9",
+  "regex>=2024.5"
 ]
 
 [project.optional-dependencies]
